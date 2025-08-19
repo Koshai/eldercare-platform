@@ -1,0 +1,306 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SENIOR
+  FAMILY_MEMBER
+  CAREGIVER
+  HEALTHCARE_PROVIDER
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  NO_SHOW
+}
+
+enum MedicationFrequency {
+  DAILY
+  TWICE_DAILY
+  THREE_TIMES_DAILY
+  WEEKLY
+  AS_NEEDED
+  CUSTOM
+}
+
+enum EmergencyLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  role      UserRole
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Profile information
+  profile Profile?
+
+  // Relationships
+  seniorCareRelationships   CareRelationship[] @relation("SeniorRelationships")
+  caregiverRelationships    CareRelationship[] @relation("CaregiverRelationships")
+  voiceCommands            VoiceCommand[]
+  appointments             Appointment[]
+  emergencyContacts        EmergencyContact[] @relation("UserEmergencyContacts")
+  emergencyContactFor      EmergencyContact[] @relation("EmergencyContactPerson")
+  healthMetrics            HealthMetric[]
+  dailyActivities          DailyActivity[]
+  notifications            Notification[]
+  medicationSchedules      MedicationSchedule[]
+
+  @@map("users")
+}
+
+model Profile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Personal information
+  phone         String?
+  dateOfBirth   DateTime?
+  address       String?
+  city          String?
+  state         String?
+  zipCode       String?
+  timezone      String    @default("America/New_York")
+
+  // Senior-specific information
+  medicalConditions String[]
+  allergies         String[]
+  emergencyInfo     Json?
+  voiceProfile      Json? // Voice recognition training data
+
+  // Preferences
+  preferredLanguage     String  @default("en-US")
+  voiceSpeed           Float   @default(1.0)
+  reminderPreferences  Json?
+  privacySettings      Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("profiles")
+}
+
+model CareRelationship {
+  id         String @id @default(cuid())
+  seniorId   String
+  caregiverId String
+
+  senior     User @relation("SeniorRelationships", fields: [seniorId], references: [id], onDelete: Cascade)
+  caregiver  User @relation("CaregiverRelationships", fields: [caregiverId], references: [id], onDelete: Cascade)
+
+  relationship String // "daughter", "son", "spouse", "professional_caregiver", etc.
+  permissions  Json   // What the caregiver can access/modify
+  isActive     Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([seniorId, caregiverId])
+  @@map("care_relationships")
+}
+
+model VoiceCommand {
+  id       String @id @default(cuid())
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  command    String
+  intent     String
+  response   String?
+  confidence Float?
+  successful Boolean @default(true)
+  duration   Int? // Processing time in milliseconds
+
+  createdAt DateTime @default(now())
+
+  @@map("voice_commands")
+}
+
+model Medication {
+  id          String @id @default(cuid())
+  name        String
+  dosage      String
+  description String?
+  sideEffects String[]
+
+  schedules MedicationSchedule[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("medications")
+}
+
+model MedicationSchedule {
+  id           String              @id @default(cuid())
+  userId       String
+  medicationId String
+  
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  medication Medication @relation(fields: [medicationId], references: [id], onDelete: Cascade)
+
+  frequency    MedicationFrequency
+  times        String[] // ["08:00", "12:00", "18:00"]
+  startDate    DateTime
+  endDate      DateTime?
+  instructions String?
+  isActive     Boolean  @default(true)
+
+  // Tracking
+  doses MedicationDose[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("medication_schedules")
+}
+
+model MedicationDose {
+  id                   String @id @default(cuid())
+  medicationScheduleId String
+  medicationSchedule   MedicationSchedule @relation(fields: [medicationScheduleId], references: [id], onDelete: Cascade)
+
+  scheduledTime DateTime
+  takenTime     DateTime?
+  skipped       Boolean   @default(false)
+  notes         String?
+
+  createdAt DateTime @default(now())
+
+  @@map("medication_doses")
+}
+
+model Appointment {
+  id       String @id @default(cuid())
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title           String
+  description     String?
+  appointmentDate DateTime
+  duration        Int             @default(60) // minutes
+  location        String?
+  providerName    String?
+  providerPhone   String?
+  status          AppointmentStatus @default(SCHEDULED)
+  
+  // Integration data
+  externalId      String? // For calendar integration
+  reminderSent    Boolean @default(false)
+  confirmationSent Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("appointments")
+}
+
+model EmergencyContact {
+  id      String @id @default(cuid())
+  userId  String
+  user    User   @relation("UserEmergencyContacts", fields: [userId], references: [id], onDelete: Cascade)
+
+  contactId String?
+  contact   User?  @relation("EmergencyContactPerson", fields: [contactId], references: [id], onDelete: SetNull)
+
+  name         String
+  relationship String
+  phone        String
+  email        String?
+  address      String?
+  priority     Int     @default(1) // 1 = primary, 2 = secondary, etc.
+  isActive     Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("emergency_contacts")
+}
+
+model HealthMetric {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type       String // "blood_pressure", "weight", "heart_rate", "mood", etc.
+  value      String // JSON string for complex values
+  unit       String?
+  notes      String?
+  recordedAt DateTime @default(now())
+
+  createdAt DateTime @default(now())
+
+  @@map("health_metrics")
+}
+
+model DailyActivity {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  activityType String   // "meal", "exercise", "social", "medication", etc.
+  title        String
+  description  String?
+  completed    Boolean  @default(false)
+  scheduledFor DateTime
+  completedAt  DateTime?
+  notes        String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("daily_activities")
+}
+
+model Notification {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title     String
+  message   String
+  type      String // "medication", "appointment", "emergency", "update", etc.
+  priority  EmergencyLevel @default(LOW)
+  read      Boolean        @default(false)
+  actionUrl String?
+
+  // Delivery tracking
+  sentAt       DateTime?
+  deliveredAt  DateTime?
+  readAt       DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("notifications")
+}
+
+model SystemLog {
+  id        String   @id @default(cuid())
+  level     String   // "info", "warning", "error", "debug"
+  message   String
+  context   Json?
+  userId    String?
+  createdAt DateTime @default(now())
+
+  @@map("system_logs")
+}
